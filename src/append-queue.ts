@@ -44,12 +44,13 @@ export class AppendQueue {
 
   /**
    * Forgets a media segment appended only in part, once the appends before it are done, so the next append starts
-   * a segment from its beginning (SourceBuffer.abort resets the parser and fires no event when idle).
+   * a segment from its beginning (SourceBuffer.abort resets the parser and fires no event when idle). A seek can close
+   * the media source while the part waits: its parser is gone then, and abort would throw.
    */
   resetParser(): Promise<void> {
     if (this.disposed) return Promise.reject(new Error("Append queue is disposed"));
     return new Promise((resolve, reject) => {
-      this.queue.push({ kind: "parser", action: () => this.sourceBuffer.abort(), resolve, reject });
+      this.queue.push({ kind: "parser", action: this.abortParser, resolve, reject });
       this.drain();
     });
   }
@@ -99,6 +100,14 @@ export class AppendQueue {
     this.current?.reject(new Error("SourceBuffer append failed"));
     this.current = null;
     this.drain();
+  };
+
+  private readonly abortParser = (): void => {
+    try {
+      this.sourceBuffer.abort();
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== "InvalidStateError") throw error;
+    }
   };
 
   private drain(): void {

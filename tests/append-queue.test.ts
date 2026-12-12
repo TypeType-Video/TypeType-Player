@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { AppendQueue } from "../src/append-queue";
 
 class FakeSourceBuffer extends EventTarget {
+  closed = false;
   updating = false;
   operation: "append" | "remove" | null = null;
   abortCalls = 0;
@@ -25,6 +26,7 @@ class FakeSourceBuffer extends EventTarget {
   }
 
   abort(): void {
+    if (this.closed) throw new DOMException("The media source is not open", "InvalidStateError");
     if (this.operation === "remove") {
       throw new DOMException(
         "Aborting asynchronous remove() operation is disallowed",
@@ -95,4 +97,12 @@ test("reset removes every buffered range without replacing the source buffer", a
   source.dispatchEvent(new Event("updateend"));
 
   await reset;
+});
+
+test("resetParser has nothing to reset once a seek closed the media source", async () => {
+  const source = new FakeSourceBuffer();
+  const queue = new AppendQueue(source as unknown as SourceBuffer);
+  source.closed = true;
+
+  await expect(queue.resetParser()).resolves.toBeUndefined();
 });
