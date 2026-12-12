@@ -30,8 +30,7 @@ export type PlaybackWindowRequest = {
 
 /** Recovery operation requested when the current playback session becomes terminal. */
 export type PlaybackWindowRecoveryAction =
-  | "retry_fresh_session"
-  | "retry_fresh_session_lower_video_itag";
+  "retry_fresh_session" | "retry_fresh_session_lower_video_itag";
 
 /** Parsed backend response containing media tracks or a retry instruction. */
 export type PlaybackWindow = {
