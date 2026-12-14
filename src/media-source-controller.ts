@@ -65,6 +65,15 @@ export class MediaSourceController {
     await this.attachNewMediaSource(manifest);
   }
 
+  /** Whether media of manifest can follow what is buffered, without a new source. */
+  continues(manifest: PlaybackManifest): boolean {
+    return (
+      !this.freshAttachmentRequired &&
+      this.reusableMediaSource() !== null &&
+      this.hasCompatibleLayout(manifest)
+    );
+  }
+
   requireFreshAttachment(): void {
     this.freshAttachmentRequired = true;
   }

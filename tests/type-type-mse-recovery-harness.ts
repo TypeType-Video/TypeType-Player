@@ -1,4 +1,5 @@
 import type { PlaybackManifest } from "../src/manifest";
+import type { MediaBufferedRange } from "../src/media-source-controller";
 import type { CreatePlaybackRequest, PlaybackResponse } from "../src/playback-client";
 import { PlaybackIntent } from "../src/playback-intent";
 import type { PlaybackLoopFailureContext } from "../src/playback-loop";
@@ -33,6 +34,7 @@ type RecoveryHarness = {
   };
   deps: {
     loop: { stop: () => void };
+    media: { continues: () => boolean; bufferedRanges: () => MediaBufferedRange[] };
     playback: {
       create: (request: CreatePlaybackRequest, signal?: AbortSignal) => Promise<PlaybackResponse>;
     };
@@ -40,6 +42,7 @@ type RecoveryHarness = {
   video: { paused: boolean; currentTime: number };
   config: TypeTypeMseConfig;
   switchSession: (...args: unknown[]) => Promise<LoadedSession>;
+  continueOn: (response: PlaybackResponse) => Promise<LoadedSession>;
   handlePlaybackLoopError: (error: Error, context: PlaybackLoopFailureContext) => void;
   reportPlaybackFailure: (error: Error) => void;
   loadInitialSession: () => Promise<void>;
@@ -95,6 +98,7 @@ export function harness(create: RecoveryHarness["deps"]["playback"]["create"], p
   };
   player.deps = {
     loop: { stop: () => undefined },
+    media: { continues: () => false, bufferedRanges: () => [] },
     playback: {
       create: async (request, signal) => {
         requests.push(request);

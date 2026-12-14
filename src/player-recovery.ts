@@ -90,6 +90,11 @@ export class PlaybackRecovery {
     }
   }
 
+  /** Lets a session recover again after its recovery was interrupted, by a seek for one. */
+  interrupted(sessionId: string): void {
+    this.handledSessionIds.delete(sessionId);
+  }
+
   finish(sessionId: string): void {
     if (this.recoveringSessionId === sessionId) this.recoveringSessionId = null;
   }

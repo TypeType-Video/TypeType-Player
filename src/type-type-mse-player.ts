@@ -34,6 +34,7 @@ import { SeekController } from "./seek-controller";
 import { createSeekStrategy, type SeekStrategy } from "./seek-strategy";
 import { type LoadedSession, PlaybackWindowRecoveryError } from "./session-loader";
 import { shouldApplySessionPosition } from "./session-position";
+import { takeOverSession, takeoverStartMs } from "./session-takeover";
 import { SessionTransitionQueue } from "./session-transition-queue";
 import {
   observePageSuspension,
@@ -672,6 +673,15 @@ import type {
       this.rememberRecoveryPosition(currentTimeMs(this.video));
     }
     const positionMs = this.recoveryPositionMs;
+    let takesOver =
+      recoveryPositionMs === undefined &&
+      !isRecoverableDecodeError(error) &&
+      !this.preserveRecoveryPosition &&
+      this.deps.media.continues(current.manifest);
+    const keptPlaying = takesOver;
+    const startMs = () =>
+      keptPlaying ? Math.max(positionMs, currentTimeMs(this.video)) : positionMs;
+    if (!this.video.paused) this.playbackIntent.play();
     const decision = this.playbackRecovery.begin(sessionId);
     if (decision === "ignore") return Promise.resolve(false);
     if (decision === "exhausted") {
@@ -682,7 +692,7 @@ import type {
     const signal = this.operation.signal;
     this.bufferKeepingRevision = isRecoverableDecodeError(error) ? null : revision;
     this.deps.loop.stop();
-    this.playerState.set("buffering");
+    if (!takesOver) this.playerState.set("buffering");
     return recoverPlaybackSession({
       recovery: this.playbackRecovery,
       current,
@@ -691,19 +701,34 @@ import type {
       isLive: this.config.isLive === true,
       startTimeMs: positionMs,
       signal,
-      create: (request, recoverySignal) => this.deps.playback.create(request, recoverySignal),
+      create: (request, recoverySignal) =>
+        this.deps.playback.create(
+          takesOver
+            ? {
+                ...request,
+                startTimeMs: takeoverStartMs(this.deps.media, this.video, current.manifest),
+              }
+            : { ...request, startTimeMs: startMs() },
+          recoverySignal,
+        ),
       ensureCurrent: () => this.operation.ensureCurrent(this.destroyed, revision),
-      switchSession: (response, quality) =>
-        this.switchSession(
+      switchSession: (response, quality) => {
+        if (takesOver) {
+          takesOver = false;
+          return this.continueOn(response, current, revision, signal);
+        }
+        this.playerState.set("buffering");
+        return this.switchSession(
           response,
-          positionMs,
+          startMs(),
           revision,
           signal,
           quality,
           current.audioOnly,
           false,
           false,
-        ),
+        );
+      },
     })
       .then((session) => {
         if (this.operation.isCurrent(revision) && session.videoItag !== current.videoItag) {
@@ -711,7 +736,10 @@ import type {
         }
       })
       .catch((recoveryError: unknown) => {
-        if (isAbortError(recoveryError)) return;
+        if (isAbortError(recoveryError)) {
+          this.playbackRecovery.interrupted(sessionId);
+          return;
+        }
         if (!this.destroyed && this.operation.isCurrent(revision)) {
           this.reportPlaybackFailure(asError(recoveryError));
         }
@@ -720,6 +748,33 @@ import type {
         this.playbackRecovery.finish(sessionId);
       })
       .then(() => true);
+  }
+
+  /** Moves to a new session while the element goes on playing what it holds. */
+  private continueOn(
+    response: LoadedSession["response"],
+    current: LoadedSession,
+    revision: number,
+    signal: AbortSignal,
+  ): Promise<LoadedSession> {
+    return this.enqueueSessionTransition(async () => {
+      const session = await takeOverSession({
+        deps: this.deps,
+        video: this.video,
+        current,
+        response,
+        signal,
+      });
+      this.operation.ensureCurrent(this.destroyed, revision);
+      this.session = session;
+      this.playbackRecovery.complete(currentTimeMs(this.video));
+      if (this.playbackLifecycleActive) {
+        this.deps.loop.start();
+        this.deps.loop.wake();
+      }
+      emitManifest(this.emitter, session.response, session);
+      return session;
+    });
   }
 
   /** Starts a new recovery episode for an explicit user operation. */
